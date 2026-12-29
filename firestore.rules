@@ -1,0 +1,76 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function isMember(data) {
+      return signedIn() && request.auth.token.email in data.memberEmails;
+    }
+
+    function validPair(data) {
+      return data.memberEmails is list && data.memberEmails.size() == 2;
+    }
+
+    function validTask(data) {
+      return data.title is string
+        && data.title.size() > 0
+        && data.title.size() <= 500
+        && data.notes is string
+        && data.notes.size() <= 10000
+        && data.status in ['active', 'completed', 'wont_do', 'trashed']
+        && data.priority is int
+        && data.priority >= 0
+        && data.priority <= 3
+        && data.tagIds is list;
+    }
+
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /workspaces/{workspaceId} {
+      allow read: if isMember(resource.data);
+      allow create: if signedIn()
+        && validPair(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.auth.token.email in request.resource.data.memberEmails;
+      allow update: if signedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.memberEmails == resource.data.memberEmails;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /lists/{listId} {
+      allow read: if isMember(resource.data);
+      allow create: if isMember(request.resource.data)
+        && validPair(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isMember(resource.data)
+        && isMember(request.resource.data)
+        && request.resource.data.workspaceId == resource.data.workspaceId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.memberEmails == resource.data.memberEmails;
+      allow delete: if isMember(resource.data);
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isMember(resource.data);
+      allow create: if isMember(request.resource.data)
+        && validPair(request.resource.data)
+        && validTask(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isMember(resource.data)
+        && isMember(request.resource.data)
+        && validTask(request.resource.data)
+        && request.resource.data.workspaceId == resource.data.workspaceId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.memberEmails == resource.data.memberEmails;
+      allow delete: if isMember(resource.data);
+    }
+  }
+}
